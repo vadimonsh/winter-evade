@@ -1,65 +1,71 @@
--- init.lua | Winter 2026 evade — kill unlock timers
--- Delta: loadstring(game:HttpGet("https://raw.githubusercontent.com/vadimonsh/winter-evade/main/init.lua?t="..os.time()))()
-
+-- init.lua (evade v3) | Delta | hook remotes + spoof time + unlock tier flags
 local Players = game:GetService("Players")
 local lp = Players.LocalPlayer
 local pg = lp:WaitForChild("PlayerGui")
 
-local function isTimerText(s)
-    if not s then return false end
-    s = s:gsub("%s+", "")
-    return s:match("^ENDSIN%d+d%d+h$")
-        or s:match("^Unlocksin%d+d%d+h$")
-        or s:match("^%d+d%d+h$")
-        or s:match("^%d+d%d+h%d+m$")
-        or s:match("^%d+h%d+m$")
-end
+local hooked = {}
 
-local killed = {}
-
-local function nukeTimerValue(obj)
-    for _, c in ipairs(obj:GetChildren()) do
-        if c:IsA("NumberValue") or c:IsA("IntValue") then
-            pcall(function() c.Value = 0 end)
+local function spoofArgs(args)
+    for i, v in ipairs(args) do
+        if type(v) == "number" and v >= 60 then
+            args[i] = 0
         end
     end
-    for k, v in pairs(obj:GetAttributes()) do
-        if type(v) == "number" and (k:lower():find("time") or k:lower():find("remain")) then
-            pcall(function() obj:SetAttribute(k, 0) end)
-        end
+    return args
+end
+
+local function hookRemote(d)
+    if hooked[d] then return end
+    hooked[d] = true
+    local path = d:GetFullName()
+    if d:IsA("RemoteEvent") then
+        local old = d.FireServer
+        d.FireServer = newcclosure(function(self, ...)
+            local args = {...}
+            print("[evade] FireServer", path, unpack(args))
+            spoofArgs(args)
+            return old(self, unpack(args))
+        end)
+    elseif d:IsA("RemoteFunction") then
+        local old = d.InvokeServer
+        d.InvokeServer = newcclosure(function(self, ...)
+            local args = {...}
+            print("[evade] InvokeServer", path, unpack(args))
+            spoofArgs(args)
+            return old(self, unpack(args))
+        end)
     end
 end
 
-local function process(obj)
-    if not (obj:IsA("TextLabel") or obj:IsA("TextButton") or obj:IsA("TextBox")) then return end
-    if killed[obj] then return end
-    if isTimerText(obj.Text) then
-        killed[obj] = true
-        nukeTimerValue(obj)
-        obj.Text = ""
-        obj.Visible = false
-        for _, c in pairs(getconnections(obj.TextChanged)) do
-            pcall(function() c:Disable() end)
-        end
-        local p = obj.Parent
-        if p and (p.Name:lower():find("timer") or p.Name:lower():find("lock")) then
-            for _, c in pairs(getconnections(p.AncestryChanged)) do
-                pcall(function() c:Disable() end)
+local function unlockFlags(root)
+    for _, d in ipairs(root:GetDescendants()) do
+        local ok = pcall(function()
+            if d:IsA("BoolValue") and d.Name:lower():find("lock") then
+                d.Value = false
             end
-        end
-        print("[evade] killed:", obj:GetFullName())
+            if d:IsA("NumberValue") and (d.Name:lower():find("time") or d.Name:lower():find("remain")) then
+                d.Value = 0
+            end
+            for k, v in pairs(d:GetAttributes()) do
+                if type(v) == "number" and (k:lower():find("time") or k:lower():find("remain")) then
+                    d:SetAttribute(k, 0)
+                elseif type(v) == "boolean" and k:lower():find("lock") then
+                    d:SetAttribute(k, false)
+                end
+            end
+        end)
     end
 end
 
-local function scan(root)
-    for _, d in ipairs(root:GetDescendants()) do process(d) end
+for _, d in ipairs(game:GetDescendants()) do
+    if d:IsA("RemoteEvent") or d:IsA("RemoteFunction") then hookRemote(d) end
 end
-
-scan(pg)
-pg.DescendantAdded:Connect(function(d)
+game.DescendantAdded:Connect(function(d)
     task.wait(0.05)
-    process(d)
+    if d:IsA("RemoteEvent") or d:IsA("RemoteFunction") then hookRemote(d) end
 end)
+
+unlockFlags(pg)
 task.spawn(function()
-    while task.wait(0.5) do scan(pg) end
+    while task.wait(0.5) do unlockFlags(pg) end
 end)
